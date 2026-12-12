@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Floor Plan Generator</title>
+<style>
+body{margin:0;padding:16px;background:#12467a;color:#eaf4ff;font-family:system-ui,sans-serif;max-width:640px;margin:auto}
+html{background:#12467a}
+h1{font-size:1.6rem;margin:0 0 12px}
+label{display:block;font-size:.9rem;margin-top:10px}
+input,textarea,button{box-sizing:border-box;width:100%;font:inherit;padding:10px;border-radius:4px;border:1px solid #9cc3e8}
+input,textarea{background:#0d365f;color:#fff}
+.row{display:flex;gap:8px}.row>*{flex:1}
+button{margin-top:12px;background:#ffd166;color:#10253a;font-weight:700;border:0}
+svg{width:100%;height:auto;margin-top:16px}
+#msg{color:#ffd166}
+</style>
+</head>
+<body>
+<h1>Floor plan generator</h1>
+
+<div class="row">
+  <label>Plot width (m)<input id="pw" type="number" value="15"></label>
+  <label>Plot length (m)<input id="pl" type="number" value="30"></label>
+</div>
+<div class="row">
+  <label>Bedrooms<input id="bed" type="number" value="3" min="1" max="8"></label>
+  <label>Bathrooms<input id="bath" type="number" value="2" min="1" max="6"></label>
+</div>
+<label>Space around house (m)<input id="gap" type="number" value="2" step="0.5"></label>
+<label>Your idea<textarea id="idea" rows="2" placeholder="Family house with a study, store and veranda"></textarea></label>
+<label>Design number<input id="seed" type="number" value="1"></label>
+
+<button id="go">Create this design</button>
+<button id="next">Show a new design</button>
+<p id="msg"></p>
+<div id="plan"></div>
+<button id="save">Save picture</button>
+<p><small>Concept sketch only. A qualified professional must check it before building.</small></p>
+
+<script>
+const $ = id => document.getElementById(id);
+
+function rng(a){
+  return () => {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+function rooms(){
+  const idea = $('idea').value.toLowerCase();
+  const beds = Math.min(8, Math.max(1, +$('bed').value || 1));
+  const baths = Math.min(6, Math.max(1, +$('bath').value || 1));
+  // [name, target area in m², zone: 0 front, 1 middle, 2 back]
+  const list = [['Living room',20,0], ['Kitchen',10,1]];
+  for(let i=1;i<=beds;i++) list.push([i===1?'Main bedroom':'Bedroom '+i, i===1?16:12, 2]);
+  for(let i=1;i<=baths;i++) list.push(['Bath '+i, 5, 1.5]);
+  const extras = {study:['Study',8,1], office:['Office',9,0], shop:['Shop',14,-1],
+    garage:['Garage',18,-1], prayer:['Prayer room',7,1], store:['Store',5,1],
+    dining:['Dining',11,0.5], guest:['Guest room',11,0.5], laundry:['Laundry',5,1.5],
+    veranda:['Veranda',8,-0.5]};
+  for(const k in extras) if(new RegExp('\\b'+k).test(idea)) list.push(extras[k]);
+  return list;
+}
+
+function draw(){
+  const pw = +$('pw').value, pl = +$('pl').value;
+  const gap = Math.max(0, +$('gap').value);
+  const r = rng(+$('seed').value || 1);
+  const hall = 1.2;
+  const maxW = Math.min(pw - 2*gap, 14), maxL = pl - 2*gap;
+  if(!(maxW >= 6 && maxL >= 6)){
+    $('plan').innerHTML = '';
+    $('msg').textContent = 'The plot is too small. Make it bigger or reduce the space around the house.';
+    return;
+  }
+
+  const list = rooms()
+    .map(x => ({n:x[0], a:x[1]*(0.85 + r()*0.3), z:x[2] + r()*1.2}))
+    .sort((p,q) => p.z - q.z);
+
+  const W = Math.max(6, maxW*(0.75 + r()*0.25));
+  const total = list.reduce((s,x) => s + x.a, 0);
+  const L = Math.min(maxL, Math.max(6, total/(W-hall)*(1 + r()*0.2)));
+  const share = 0.42 + r()*0.16;
+  const widths = [(W-hall)*share, (W-hall)*(1-share)];
+
+  const cols = [[],[]], sums = [0,0];
+  list.forEach(x => {
+    const i = sums[0]/widths[0] <= sums[1]/widths[1] ? 0 : 1;
+    cols[i].push(x); sums[i] += x.a;
+  });
+  if(r() < 0.5){ cols.reverse(); widths.reverse(); sums.reverse(); }
+
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 ${W+2} ${L+2.5}" font-family="sans-serif" text-anchor="middle">
+  <rect x="-1" y="-1" width="${W+2}" height="${L+2.5}" fill="#12467a"/>
+  <rect width="${W}" height="${L}" fill="none" stroke="#fff" stroke-width=".2"/>`;
+  let tight = false;
+
+  cols.forEach((col,i) => {
+    const w = widths[i];
+    const x = i === 0 ? 0 : widths[0] + hall;
+    let y = L;  // the front of the house is at the bottom
+    col.forEach(room => {
+      const d = room.a / sums[i] * L;
+      y -= d;
+      if(d < 1.4 || w < 2.4) tight = true;
+      const wall = i === 0 ? x + w : x;
+      const outer = i === 0 ? x : x + w;
+      const door = Math.min(0.9, d*0.6), win = Math.min(1.5, d*0.5);
+      const fs = Math.min(0.45, w/9, d/3.2);
+      s += `<rect x="${x}" y="${y}" width="${w}" height="${d}" fill="none" stroke="#fff" stroke-width=".12"/>
+      <line x1="${wall}" x2="${wall}" y1="${y+(d-door)/2}" y2="${y+(d+door)/2}" stroke="#ffd166" stroke-width=".25"/>
+      <line x1="${outer}" x2="${outer}" y1="${y+(d-win)/2}" y2="${y+(d+win)/2}" stroke="#6ee7ff" stroke-width=".3"/>
+      <g fill="#fff" font-size="${fs}">
+        <text x="${x+w/2}" y="${y+d/2}">${room.n}</text>
+        <text x="${x+w/2}" y="${y+d/2+fs*1.2}">${w.toFixed(1)} × ${d.toFixed(1)} m</text>
+      </g>`;
+    });
+  });
+
+  s += `<line x1="${widths[0]}" x2="${widths[0]+hall}" y1="${L}" y2="${L}" stroke="#ffd166" stroke-width=".35"/>
+  <text x="${widths[0]+hall/2}" y="${L+0.8}" fill="#ffd166" font-size=".45">Entrance</text></svg>`;
+
+  $('plan').innerHTML = s;
+  $('msg').textContent = `House about ${W.toFixed(1)} × ${L.toFixed(1)} m.` +
+    (tight ? ' Some rooms look tight. Try a bigger plot or fewer rooms.' : '');
+}
+
+$('go').onclick = draw;
+$('next').onclick = () => {
+  $('seed').value = Math.floor(Math.random()*1e9);
+  draw();
+};
+$('save').onclick = () => {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([$('plan').innerHTML], {type:'image/svg+xml'}));
+  link.download = 'floor-plan-' + $('seed').value + '.svg';
+  link.click();
+};
+draw();
+</script>
+</body>
+</html>
