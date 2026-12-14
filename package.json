@@ -1,0 +1,10 @@
+{
+  "name": "floor-plan-generator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interactive zero-build architectural floor plan generator",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/layout-engine.test.js"
+  }
+}
